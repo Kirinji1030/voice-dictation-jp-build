@@ -1,0 +1,66 @@
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Tag, branch or commit of the source repository to build
+        default: v2.21-jp.2
+      whisper_ref:
+        description: whisper.cpp commit to build the framework from
+        default: 0c7be696371069e0baa2515ed7aa08d5a5473aa6
+      xcode:
+        description: Xcode version on the runner
+        default: "27.2"
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ inputs.xcode }}.app/Contents/Developer
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@v4
+        with:
+          repository: matsumotoryosuke-dev/voice-dictation-jp-template
+          ref: ${{ inputs.ref }}
+
+      - name: Show Xcode
+        run: xcodebuild -version
+
+      - name: Restore whisper.xcframework
+        id: whisper-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/VoiceInk-Dependencies/whisper.cpp/build-apple
+          key: whisper-${{ inputs.whisper_ref }}-xcode-${{ inputs.xcode }}
+
+      - name: Build whisper.xcframework
+        if: steps.whisper-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/VoiceInk-Dependencies
+          git clone https://github.com/ggerganov/whisper.cpp.git ~/VoiceInk-Dependencies/whisper.cpp
+          cd ~/VoiceInk-Dependencies/whisper.cpp
+          git checkout "${{ inputs.whisper_ref }}"
+          ./build-xcframework.sh
+
+      - name: Build the app (ad-hoc signed)
+        run: make local LOCAL_CODESIGN_IDENTITY=-
+
+      - name: Package
+        run: |
+          mkdir out
+          APP=$(find .local-build/Build/Products/Release -maxdepth 1 -name "*.app" | head -1)
+          echo "Built: $APP"
+          ditto -c -k --keepParent "$APP" "out/app.zip"
+          find .local-build/Build/Intermediates.noindex -name "*.xcent" -not -path "*SourcePackages*" -exec cp {} out/ \;
+          git rev-parse HEAD > out/source-commit.txt
+          ls -la out
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ inputs.ref }}
+          path: out
+          retention-days: 30

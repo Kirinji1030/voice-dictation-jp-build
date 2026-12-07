@@ -8,3 +8,8 @@
 
 ## 次にやること
 - 差分を読んでマージ。Mac に git フックが入ると（ai-ops の mac-requests/held/ の install-githooks）、この repo でも main 直コミットが止まる。
+
+## 追記（2026-12-07）
+- やったこと：.github/workflows/automerge.yml を足した。
+- どこまで：この PR に push した。テストが通れば自動でマージされる（上の「マージは Kazu が判断する」は 2026-12-07 の指示で置き換え）。
+- 次にやること：マージされたかを確かめる。止めるときは下書きかラベル no-auto-merge。

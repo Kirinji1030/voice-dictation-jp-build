@@ -1,0 +1,51 @@
+# テストが通った PR を GitHub が自分でマージする（ai-ops の test-and-automerge.yml と同じ考え方。2026-12-07 本人「デプロイ先に結ばれた repo も止めずにオートマージで」）。
+# マージされた main がデプロイ先（Vercel など）に結ばれていれば、そのまま本番へ出る。止めたいとき：PR を下書き（draft）にするか、ラベル no-auto-merge を付ける。
+# 無料プランの非公開リポジトリでは GitHub 標準の auto-merge が使えないため、Actions でテスト→マージを行う。
+name: automerge
+on:
+  pull_request:
+    branches: [main, master]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+permissions:
+  contents: read
+concurrency:
+  group: automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        if: hashFiles('package.json') != ''
+        with:
+          node-version: 22
+      - name: テスト（package.json があるとき。test と build は無ければ飛ばす）
+        if: hashFiles('package.json') != ''
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm test --if-present
+          npm run build --if-present
+      - name: テスト（tests/ があるとき）
+        if: hashFiles('tests/**/*.py') != ''
+        run: python3 -m unittest discover -s tests -v
+  merge:
+    needs: test
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !contains(github.event.pull_request.labels.*.name, 'no-auto-merge')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: テストした版のままならマージする（衝突・新しい push があれば失敗して止まる）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: gh api -X PUT "repos/$REPO/pulls/$PR/merge" -f merge_method=squash -f sha="$SHA"

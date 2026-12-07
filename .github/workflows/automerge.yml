@@ -21,10 +21,11 @@ jobs:
         if: hashFiles('package.json') != ''
         with:
           node-version: 22
-      - name: テスト（package.json があるとき。test と build は無ければ飛ばす）
+      - name: テスト（package.json があるとき。test と build は無ければ飛ばす。Playwright があればブラウザも入れる）
         if: hashFiles('package.json') != ''
         run: |
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          if ls playwright.config.* >/dev/null 2>&1; then npx playwright install --with-deps; fi
           npm test --if-present
           npm run build --if-present
       - name: テスト（tests/ があるとき）
@@ -37,11 +38,27 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       !contains(github.event.pull_request.labels.*.name, 'no-auto-merge')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     permissions:
       contents: write
       pull-requests: write
+      checks: read
     steps:
+      - name: 同じ版の他のチェック（ci など）が終わって全部通るまで待つ（失敗があれば止まる。最大20分）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for i in $(seq 1 40); do
+            runs=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '[.check_runs[] | select(.name != "test" and .name != "merge")]')
+            pending=$(echo "$runs" | jq '[.[] | select(.status != "completed")] | length')
+            bad=$(echo "$runs" | jq '[.[] | select(.status == "completed" and (.conclusion | IN("success","skipped","neutral") | not))] | length')
+            if [ "$bad" != "0" ]; then echo "他のチェックが失敗している。マージしない"; echo "$runs" | jq -r '.[] | "\(.name) \(.status) \(.conclusion)"'; exit 1; fi
+            if [ "$pending" = "0" ]; then echo "他のチェックは全部通った"; exit 0; fi
+            sleep 30
+          done
+          echo "20分待っても他のチェックが終わらない。マージしない"; exit 1
       - name: テストした版のままならマージする（衝突・新しい push があれば失敗して止まる）
         env:
           GH_TOKEN: ${{ github.token }}

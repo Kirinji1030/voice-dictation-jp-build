@@ -1,0 +1,40 @@
+# main への直接 push を事後に拾う（無料プランの非公開リポジトリは GitHub のブランチ保護・ルールセットが使えないため。
+# 2026-12-06 に API が 403 を返すのを確かめた）。PR 経由でない main のコミットがあれば Issue を立てる。
+# 機械の自動コミット（件名が auto: か shared-context: で始まる）は対象外。
+name: main-guard
+on:
+  push:
+    branches: [main, master]
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: PR 経由か確かめる（この push の全コミットを見る）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          # 機械のコミット（Mac の巡回・定期処理・自動コミット）と取り込みのマージは対象外
+          machine='^(auto:|shared-context:|巡回|memory-nightly|outbox|weekend-picks|Merge )'
+          if [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then shas="$AFTER"
+          else shas=$(gh api "repos/$REPO/compare/$BEFORE...$AFTER" --jq '.commits[].sha'); fi
+          for sha in $shas; do
+            subject=$(gh api "repos/$REPO/commits/$sha" --jq '.commit.message | split("\n")[0]')
+            if printf '%s' "$subject" | grep -Eq "$machine"; then continue; fi
+            n=$(gh api "repos/$REPO/commits/$sha/pulls" --jq 'length')
+            if [ "$n" = "0" ]; then
+              gh api -X POST "repos/$REPO/issues" \
+                -f title="main への直接 push: ${sha:0:7}" \
+                -f body="PR を通らずに main へ入りました。件名: $subject
+          コミット: https://github.com/$REPO/commit/$sha
+          決まり：作業は枝を切って PR で入れる（docs/workflow-guard.md）。" >/dev/null
+              echo "Issue を立てた: $sha"
+            fi
+          done
